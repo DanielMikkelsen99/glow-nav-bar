@@ -10,7 +10,7 @@
  *  2. <glow-nav-bar-panel> is the "Navigation" sidebar panel where an admin
  *     picks the buttons (icon, name, destination) and the dashboards.
  */
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const WS = "glow_nav_bar";
 const MAX_BUTTONS = 7;
 const MOBILE_MAX = 870;
@@ -18,6 +18,12 @@ const MOBILE_MAX = 870;
 const STRINGS = {
   da: {
     title: "Navigation",
+    forWho: "Navigationsbar for",
+    me: "dig",
+    hasBar: "har en bar",
+    noBar: "ingen bar endnu",
+    userSub: "Hver bruger har sin egen bar. Som administrator kan du også sætte den op for andre, fx en tablet-bruger.",
+    switchConfirm: "Du har ændringer, der ikke er gemt. Skift bruger alligevel?",
     dashTitle: "Dashboards",
     dashSub: "Baren vises nederst på de dashboards, du vælger her.",
     btnTitle: "Knapper",
@@ -41,7 +47,7 @@ const STRINGS = {
     previewSub: "Prøv at trække fingeren hen over baren.",
     save: "Gem",
     revert: "Fortryd",
-    saved: "Gemt – baren er opdateret på alle enheder.",
+    saved: "Gemt – baren er opdateret på brugerens enheder.",
     unsaved: "Ikke gemte ændringer",
     errPath: "Knappen \"{n}\" mangler en gyldig sti (skal starte med / eller https://).",
     errSave: "Kunne ikke gemme",
@@ -53,6 +59,12 @@ const STRINGS = {
   },
   en: {
     title: "Navigation",
+    forWho: "Navigation bar for",
+    me: "you",
+    hasBar: "has a bar",
+    noBar: "no bar yet",
+    userSub: "Every user has their own bar. As an admin you can also set it up for others, such as a tablet user.",
+    switchConfirm: "You have unsaved changes. Switch user anyway?",
     dashTitle: "Dashboards",
     dashSub: "The bar shows at the bottom of the dashboards you pick here.",
     btnTitle: "Buttons",
@@ -76,7 +88,7 @@ const STRINGS = {
     previewSub: "Try sliding a finger across the bar.",
     save: "Save",
     revert: "Revert",
-    saved: "Saved – the bar is updated on every device.",
+    saved: "Saved – the bar is updated on the user's devices.",
     unsaved: "Unsaved changes",
     errPath: "The button \"{n}\" needs a valid path (starting with / or https://).",
     errSave: "Could not save",
@@ -167,10 +179,14 @@ function findHuiRoot() {
 
 const BAR_CSS = `
   :host {
-    --gnb-surface: rgb(255 255 255 / .6);
-    --gnb-border: rgb(255 255 255 / .6);
-    --gnb-hi: rgb(255 255 255 / .75);
-    --gnb-fg: rgb(28 28 34 / .6);
+    /* Liquid glass: a thin tint over a strong blur, a bright rim and a specular sheen. */
+    --gnb-tint: calc(0.06 + var(--gs-tint, 0.5) * 0.22);
+    --gnb-surface: rgb(255 255 255 / var(--gnb-tint));
+    --gnb-rim-top: rgb(255 255 255 / .85);
+    --gnb-rim-bottom: rgb(255 255 255 / .25);
+    --gnb-sheen: rgb(255 255 255 / .38);
+    --gnb-fg: rgb(20 20 28 / .72);
+    --gnb-shadow: 0 18px 40px -14px rgb(15 20 40 / .35), 0 2px 8px rgb(15 20 40 / .08);
     --gnb-accent: var(--gs-accent, var(--primary-color, #03a9f4));
     position: fixed; z-index: 6; display: block;
     left: var(--gnb-center, 50%);
@@ -180,33 +196,49 @@ const BAR_CSS = `
     max-width: 580px;
     -webkit-tap-highlight-color: transparent;
     font-family: var(--ha-font-family-body, Roboto, system-ui, sans-serif);
-    animation: gnb-in .4s cubic-bezier(.2, .9, .3, 1.15);
+    animation: gnb-in .45s cubic-bezier(.2, .9, .3, 1.15) both;
   }
   :host([dark]) {
-    --gnb-surface: rgb(28 28 34 / .55);
-    --gnb-border: rgb(255 255 255 / .14);
-    --gnb-hi: rgb(255 255 255 / .12);
-    --gnb-fg: rgb(255 255 255 / .62);
+    --gnb-tint: calc(0.08 + var(--gs-tint, 0.5) * 0.24);
+    --gnb-surface: rgb(18 20 30 / var(--gnb-tint));
+    --gnb-rim-top: rgb(255 255 255 / .32);
+    --gnb-rim-bottom: rgb(255 255 255 / .06);
+    --gnb-sheen: rgb(255 255 255 / .12);
+    --gnb-fg: rgb(255 255 255 / .74);
+    --gnb-shadow: 0 18px 44px -12px rgb(0 0 0 / .6), 0 2px 8px rgb(0 0 0 / .25);
   }
   :host([preview]) { position: relative; left: auto; bottom: auto; transform: none; margin: 0 auto; z-index: auto; animation: none; width: min(100%, calc(var(--gnb-n, 4) * 88px + 12px)); }
   :host([hidden]) { display: none; }
   .bar {
-    position: relative; display: flex; padding: 6px; border-radius: 30px;
+    position: relative; display: flex; padding: 6px; border-radius: 32px; isolation: isolate;
     background: var(--gnb-surface);
-    -webkit-backdrop-filter: blur(var(--gs-blur, 22px)) saturate(var(--gs-saturate, 1.8));
-    backdrop-filter: blur(var(--gs-blur, 22px)) saturate(var(--gs-saturate, 1.8));
-    border: .5px solid var(--gnb-border);
-    box-shadow: 0 14px 34px -10px rgb(0 0 0 / .32), 0 2px 6px rgb(0 0 0 / .06), inset 0 1px 0 var(--gnb-hi);
+    -webkit-backdrop-filter: blur(var(--gnb-blur, 26px)) saturate(var(--gnb-sat, 2));
+    backdrop-filter: blur(var(--gnb-blur, 26px)) saturate(var(--gnb-sat, 2));
+    box-shadow: var(--gnb-shadow), inset 0 1px 1px var(--gnb-rim-top), inset 0 -1px 1px var(--gnb-rim-bottom);
     touch-action: none; user-select: none; -webkit-user-select: none;
   }
+  /* Specular sheen on the upper half. */
+  .bar::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+    background: linear-gradient(180deg, var(--gnb-sheen) 0%, transparent 55%),
+                radial-gradient(120% 140% at 15% -20%, var(--gnb-sheen), transparent 60%);
+    opacity: .8;
+  }
+  /* Gradient rim: bright at the top, fading towards the bottom. */
+  .bar::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; padding: 1px;
+    background: linear-gradient(170deg, var(--gnb-rim-top), var(--gnb-rim-bottom) 45%, var(--gnb-rim-bottom) 70%, var(--gnb-rim-top));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+  }
   .ind {
-    position: absolute; top: 6px; bottom: 6px; left: 0; width: 0; border-radius: 24px; opacity: 0; pointer-events: none;
-    background: color-mix(in srgb, var(--gnb-accent) 17%, transparent);
-    box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--gnb-accent) 32%, transparent), inset 0 1px 0 var(--gnb-hi);
+    position: absolute; top: 6px; bottom: 6px; left: 0; width: 0; border-radius: 26px; opacity: 0; pointer-events: none;
+    background: linear-gradient(180deg, rgb(255 255 255 / .22), rgb(255 255 255 / .04)), color-mix(in srgb, var(--gnb-accent) 20%, transparent);
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / .55), inset 0 0 0 .5px color-mix(in srgb, var(--gnb-accent) 35%, transparent), 0 4px 12px -4px color-mix(in srgb, var(--gnb-accent) 45%, transparent);
     transition: transform .42s cubic-bezier(.3, 1.35, .5, 1), width .42s cubic-bezier(.3, 1.35, .5, 1), opacity .2s ease;
   }
-  .bar.drag .ind { transition: transform .06s linear, width .25s ease, opacity .2s ease; }
-  .bar.drag .ind { background: color-mix(in srgb, var(--gnb-accent) 24%, transparent); }
+  :host([dark]) .ind { background: linear-gradient(180deg, rgb(255 255 255 / .12), rgb(255 255 255 / .02)), color-mix(in srgb, var(--gnb-accent) 26%, transparent); box-shadow: inset 0 1px 1px rgb(255 255 255 / .22), inset 0 0 0 .5px color-mix(in srgb, var(--gnb-accent) 40%, transparent), 0 4px 14px -4px color-mix(in srgb, var(--gnb-accent) 55%, transparent); }
+  .bar.drag .ind { transition: transform .06s linear, width .25s ease, opacity .2s ease; transform-origin: center; }
   .item {
     flex: 1 1 0; min-width: 0; position: relative; z-index: 1;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
@@ -215,14 +247,17 @@ const BAR_CSS = `
   }
   :host(:not([labels])) .item { height: 48px; }
   .item ha-icon { --mdc-icon-size: 24px; transition: transform .3s cubic-bezier(.3, 1.5, .5, 1); }
-  .item span { font-size: 11px; font-weight: 600; line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .01em; }
+  .item span { font-size: 11px; font-weight: 600; text-shadow: 0 1px 1px rgb(255 255 255 / .25); line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .01em; }
+  :host([dark]) .item span { text-shadow: none; }
+  :host([dark]) .item.on, :host([dark]) .item.hot { color: color-mix(in srgb, var(--gnb-accent) 50%, white); }
   .item.on, .item.hot { color: var(--gnb-accent); }
   .item.on ha-icon, .item.hot ha-icon { transform: scale(1.1); }
   .item.press ha-icon { transform: scale(.88); }
   .item:focus-visible { outline: 2px solid var(--gnb-accent); outline-offset: -2px; }
-  @keyframes gnb-in { from { opacity: 0; transform: translate(-50%, 28px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  @keyframes gnb-in { from { transform: translate(-50%, calc(100% + 40px)); } to { transform: translate(-50%, 0); } }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .bar { background: var(--card-background-color, #fff); }
+    .bar::before { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { :host { animation: none; } .ind, .item ha-icon { transition: none; } }
 `;
@@ -493,7 +528,14 @@ if (!window.__glowNavBar) {
 /* ------------------------- The "Navigation" panel ------------------------- */
 
 async function loadDashboards(hass) {
-  const list = await hass.callWS({ type: "lovelace/dashboards/list" }).catch(() => []);
+  let list = await hass.callWS({ type: "lovelace/dashboards/list" }).catch(() => null);
+  if (!hass.user?.is_admin || !list) {
+    // Non-admins only get to pick dashboards they can open themselves.
+    const fromPanels = Object.values(hass.panels || {})
+      .filter((p) => p.component_name === "lovelace" && p.url_path !== "lovelace")
+      .map((p) => ({ url_path: p.url_path, title: p.title, icon: p.icon }));
+    list = list ? list.filter((d) => hass.panels?.[d.url_path]) : fromPanels;
+  }
   const defTitle = hass.panels?.lovelace?.title || "Overview";
   const all = [{ url_path: "lovelace", title: defTitle, icon: "mdi:view-dashboard", require_admin: false, def: true }, ...list];
   return Promise.all(all.map(async (d) => {
@@ -519,6 +561,8 @@ class GlowNavBarPanel extends HTMLElement {
     this._msg = "";
     this._err = "";
     this._busy = false;
+    this._users = null;
+    this._uid = null;
   }
 
   connectedCallback() {
@@ -557,12 +601,45 @@ class GlowNavBarPanel extends HTMLElement {
 
   async _load() {
     try {
-      const [cfg, dash] = await Promise.all([this._hass.callWS({ type: `${WS}/config` }), loadDashboards(this._hass)]);
-      this._cfg = normalize(cfg);
-      this._saved = JSON.stringify(this._cfg);
+      const admin = !!this._hass.user?.is_admin;
+      const [dash, users] = await Promise.all([
+        loadDashboards(this._hass),
+        admin ? this._hass.callWS({ type: `${WS}/users` }).catch(() => null) : null,
+      ]);
       this._dash = dash;
-      const known = new Set(this._destinations().map((o) => o.value));
-      this._cfg.buttons.forEach((b) => !known.has(b.path) && this._custom.add(b.id));
+      this._users = users;
+      this._uid = this._hass.user?.id || null;
+      await this._loadUser();
+    } catch (e) {
+      this._err = `${this.t.errSave}: ${e.message || e}`;
+    }
+    this._render();
+  }
+
+  async _loadUser() {
+    const msg = { type: `${WS}/config` };
+    if (this._uid && this._uid !== this._hass.user?.id) msg.user_id = this._uid;
+    this._cfg = normalize(await this._hass.callWS(msg));
+    this._saved = JSON.stringify(this._cfg);
+    this._custom.clear();
+    const known = new Set(this._destinations().map((o) => o.value));
+    this._cfg.buttons.forEach((b) => !known.has(b.path) && this._custom.add(b.id));
+    this._msg = "";
+    this._err = "";
+    this._pvActive = 0;
+  }
+
+  async _switchUser(uid) {
+    if (uid === this._uid) return;
+    if (this._dirty && !window.confirm(this.t.switchConfirm)) {
+      this._render();
+      return;
+    }
+    this._uid = uid;
+    this._cfg = null;
+    this._render();
+    try {
+      await this._loadUser();
     } catch (e) {
       this._err = `${this.t.errSave}: ${e.message || e}`;
     }
@@ -700,8 +777,14 @@ class GlowNavBarPanel extends HTMLElement {
     }).join("");
     const opt = (k, label) => `<div class="opt"><span>${label}</span><label class="sw"><input type="checkbox" data-opt="${k}" ${cfg.options[k] ? "checked" : ""}><span></span></label></div>`;
 
+    const me = this._hass.user?.id;
+    const userCard = this._users && this._users.length > 1 ? `<div class="card">
+          <h2>${t.forWho}</h2><p class="sub">${t.userSub}</p>
+          <select id="user">${this._users.map((u) => `<option value="${esc(u.id)}" ${u.id === this._uid ? "selected" : ""}>${esc(u.name)}${u.id === me ? ` (${t.me})` : ""} – ${u.has_bar ? t.hasBar : t.noBar}</option>`).join("")}</select>
+        </div>` : "";
     this.shadowRoot.innerHTML = `<style>${this._css()}</style>${top}
       <div class="wrap">
+        ${userCard}
         <div class="card">
           <h2>${t.dashTitle}</h2><p class="sub">${t.dashSub}</p>
           <div class="chips">${chips}</div>
@@ -806,6 +889,7 @@ class GlowNavBarPanel extends HTMLElement {
     const $$ = (s) => [...this.shadowRoot.querySelectorAll(s)];
     const cfg = this._cfg;
     const byId = (id) => cfg.buttons.find((x) => x.id === id);
+    this.shadowRoot.getElementById("user")?.addEventListener("change", (e) => this._switchUser(e.target.value));
     $$("[data-dash]").forEach((el) => el.addEventListener("change", () => {
       const u = el.dataset.dash;
       cfg.dashboards = el.checked ? [...new Set([...cfg.dashboards, u])] : cfg.dashboards.filter((x) => x !== u);
@@ -881,7 +965,11 @@ class GlowNavBarPanel extends HTMLElement {
     this._busy = true;
     this._render();
     try {
-      const res = await this._hass.callWS({ type: `${WS}/config/save`, config: this._cfg });
+      const msg = { type: `${WS}/config/save`, config: this._cfg };
+      if (this._uid && this._uid !== this._hass.user?.id) msg.user_id = this._uid;
+      const res = await this._hass.callWS(msg);
+      const u = this._users?.find((x) => x.id === (this._uid || this._hass.user?.id));
+      if (u) u.has_bar = !!res?.buttons?.length;
       this._cfg = normalize(res);
       this._saved = JSON.stringify(this._cfg);
       this._msg = t.saved;

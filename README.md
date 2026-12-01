@@ -2,7 +2,7 @@
 
 # Glow Nav Bar for Home Assistant
 
-A glass navigation bar pinned to the bottom of the screen, like the tab bar in a phone app. You choose the buttons (icon, name and where each one goes) and which dashboards show the bar, from a **Navigation** panel in the sidebar. No YAML, no card-mod and no cards to add to your dashboards.
+A glass navigation bar pinned to the bottom of the screen, like the tab bar in a phone app. Every user has their own bar: the buttons (icon, name and where each one goes) and the dashboards that show it are picked per user in a **Navigation** panel in the sidebar. No YAML, no card-mod and no cards to add to your dashboards.
 
 ## Features
 
@@ -11,11 +11,11 @@ A glass navigation bar pinned to the bottom of the screen, like the tab bar in a
 - **Up to 7 buttons.** Each one goes to a dashboard, a view, another Home Assistant page (Energy, Map, Logbook, To-do lists…), a custom path or an external URL. Picking a destination fills in its name and icon, which you can change.
 - **Highlights where you are.** The button that matches the current page gets a glass pill, which slides to the next page when you navigate.
 - **Slide to switch.** Put a finger on the bar and drag: the pill follows your finger and you land on the button you let go of. Tapping works too, and so does the keyboard.
-- **Frosted glass** that follows light and dark mode. With [Glass Studio](https://github.com/DanielMikkelsen99/glass-studio) it uses your blur, colour boost and accent colour.
+- **Liquid glass**: a thin tint over a strong blur, a bright rim and a specular sheen, in light and dark mode. With [Glass Studio](https://github.com/DanielMikkelsen99/glass-studio) it uses your blur, colour boost and accent colour.
 - **Respects permissions.** A button for a page a user cannot open, such as an admin-only dashboard, is hidden for that user.
 - **Stays out of the way.** Hidden while you edit a dashboard, and dashboards get extra space at the bottom so the last cards can scroll clear of the bar.
 - **Options**: show or hide the names under the icons, show the bar only on narrow screens, and haptic feedback in the Home Assistant app.
-- One shared setup for the whole home, saved in Home Assistant and updated live on every open screen when an admin saves it.
+- **Per user.** Each user sets up their own bar, saved in Home Assistant and updated live on all of that user's devices. Admins can also set up the bar for other users, such as a wall tablet's user.
 
 ## Installation
 
@@ -24,7 +24,7 @@ A glass navigation bar pinned to the bottom of the screen, like the tab bar in a
 1. **Settings → Marketplace → ⋮ → Custom repositories**, add `https://github.com/DanielMikkelsen99/glow-nav-bar` as an **Integration**.
 2. Download **Glow Nav Bar** and restart Home Assistant.
 3. **Settings → Devices & services → Add integration → Glow Nav Bar.**
-4. Open **Navigation** in the sidebar, pick your dashboards and buttons, and press **Save**.
+4. Open **Navigation** in the sidebar, pick your dashboards and buttons, and press **Save**. Admins can pick another user at the top.
 5. Reload the app or browser once so it picks up the bar.
 
 ### Manual
@@ -33,7 +33,8 @@ Copy `custom_components/glow_nav_bar` into `<config>/custom_components/`, restar
 
 ## Notes
 
-- The Navigation panel is for administrators. Everyone sees the bar on the chosen dashboards.
+- Every user can open the Navigation panel and set up their own bar. Only admins can edit other users' bars.
+- Upgrading from 1.0: the shared bar from 1.0 becomes the owner's bar.
 - The bar is drawn on top of the page, not inside a card, so it works with every view type (sections, masonry, panel, sidebar).
 - Removing the integration removes the bar, the panel and the saved setup.
 

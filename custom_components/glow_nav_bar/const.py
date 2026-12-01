@@ -1,7 +1,7 @@
 """Constants for Glow Nav Bar."""
 
 DOMAIN = "glow_nav_bar"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 URL_BASE = "/glow_nav_bar"
 JS_FILE = "glow-nav-bar.js"
@@ -11,7 +11,7 @@ PANEL_TITLE = "Navigation"
 PANEL_ICON = "mdi:dock-bottom"
 
 STORAGE_KEY = DOMAIN
-STORAGE_VERSION = 1
+STORAGE_VERSION = 2
 SIGNAL_UPDATED = f"{DOMAIN}_updated"
 
 MAX_BUTTONS = 7
