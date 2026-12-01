@@ -1,0 +1,11 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Glow Nav Bar",
+        "description": "Tilføjer en navigationsbar i glas i bunden og et Navigation-panel i sidebaren, hvor du vælger knapperne og hvilke dashboards baren vises på."
+      }
+    },
+    "abort": { "single_instance_allowed": "Glow Nav Bar er allerede sat op." }
+  }
+}

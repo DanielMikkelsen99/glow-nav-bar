@@ -1,0 +1,14 @@
+{
+  "domain": "glow_nav_bar",
+  "name": "Glow Nav Bar",
+  "codeowners": ["@DanielMikkelsen99"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/DanielMikkelsen99/glow-nav-bar",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/DanielMikkelsen99/glow-nav-bar/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

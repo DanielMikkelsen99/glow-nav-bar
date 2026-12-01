@@ -1,0 +1,903 @@
+/*
+ * Glow Nav Bar for Home Assistant
+ * https://github.com/DanielMikkelsen99/glow-nav-bar
+ *
+ * One file, two jobs:
+ *  1. The controller runs on every page (loaded with add_extra_js_url). On the
+ *     dashboards chosen in the panel it pins a glass navigation bar to the
+ *     bottom of the screen, highlights the current page and lets you tap or
+ *     slide between the buttons.
+ *  2. <glow-nav-bar-panel> is the "Navigation" sidebar panel where an admin
+ *     picks the buttons (icon, name, destination) and the dashboards.
+ */
+const VERSION = "1.0.0";
+const WS = "glow_nav_bar";
+const MAX_BUTTONS = 7;
+const MOBILE_MAX = 870;
+
+const STRINGS = {
+  da: {
+    title: "Navigation",
+    dashTitle: "Dashboards",
+    dashSub: "Baren vises nederst på de dashboards, du vælger her.",
+    btnTitle: "Knapper",
+    btnSub: "Op til 7 knapper. Rækkefølgen her er rækkefølgen i baren.",
+    add: "Tilføj knap",
+    icon: "Ikon",
+    label: "Navn",
+    dest: "Går til",
+    custom: "Egen sti eller URL…",
+    customPh: "/dashboard-forside/lys eller https://…",
+    other: "Andre sider",
+    start: "start",
+    up: "Flyt op",
+    down: "Flyt ned",
+    remove: "Fjern",
+    optTitle: "Indstillinger",
+    optLabels: "Vis navne under ikonerne",
+    optMobile: "Kun på mobil og tablet (smalle skærme)",
+    optHaptics: "Haptisk feedback i appen",
+    preview: "Forhåndsvisning",
+    previewSub: "Prøv at trække fingeren hen over baren.",
+    save: "Gem",
+    revert: "Fortryd",
+    saved: "Gemt – baren er opdateret på alle enheder.",
+    unsaved: "Ikke gemte ændringer",
+    errPath: "Knappen \"{n}\" mangler en gyldig sti (skal starte med / eller https://).",
+    errSave: "Kunne ikke gemme",
+    noButtons: "Ingen knapper endnu. Tilføj den første herunder.",
+    noDash: "Vælg mindst ét dashboard, ellers vises baren ingen steder.",
+    adminNote: "Knapper til sider, en bruger ikke har adgang til (fx dashboards kun for administratorer), skjules automatisk for den bruger.",
+    loading: "Henter dashboards…",
+    pages: { "energy": "Energi", "map": "Kort", "logbook": "Logbog", "history": "Historik", "todo": "Opgaver", "calendar": "Kalender", "media-browser": "Medier", "config": "Indstillinger", "profile": "Profil" },
+  },
+  en: {
+    title: "Navigation",
+    dashTitle: "Dashboards",
+    dashSub: "The bar shows at the bottom of the dashboards you pick here.",
+    btnTitle: "Buttons",
+    btnSub: "Up to 7 buttons. The order here is the order in the bar.",
+    add: "Add button",
+    icon: "Icon",
+    label: "Name",
+    dest: "Goes to",
+    custom: "Custom path or URL…",
+    customPh: "/my-dashboard/lights or https://…",
+    other: "Other pages",
+    start: "start",
+    up: "Move up",
+    down: "Move down",
+    remove: "Remove",
+    optTitle: "Options",
+    optLabels: "Show names under the icons",
+    optMobile: "Only on phones and tablets (narrow screens)",
+    optHaptics: "Haptic feedback in the app",
+    preview: "Preview",
+    previewSub: "Try sliding a finger across the bar.",
+    save: "Save",
+    revert: "Revert",
+    saved: "Saved – the bar is updated on every device.",
+    unsaved: "Unsaved changes",
+    errPath: "The button \"{n}\" needs a valid path (starting with / or https://).",
+    errSave: "Could not save",
+    noButtons: "No buttons yet. Add the first one below.",
+    noDash: "Pick at least one dashboard, otherwise the bar shows nowhere.",
+    adminNote: "Buttons for pages a user cannot open (such as admin-only dashboards) are hidden for that user automatically.",
+    loading: "Loading dashboards…",
+    pages: { "energy": "Energy", "map": "Map", "logbook": "Logbook", "history": "History", "todo": "To-do lists", "calendar": "Calendar", "media-browser": "Media", "config": "Settings", "profile": "Profile" },
+  },
+};
+const OTHER_PAGES = [
+  ["energy", "mdi:lightning-bolt"], ["map", "mdi:map"], ["logbook", "mdi:format-list-bulleted-type"],
+  ["history", "mdi:chart-box"], ["todo", "mdi:clipboard-list"], ["calendar", "mdi:calendar"],
+  ["media-browser", "mdi:play-box-multiple"], ["config", "mdi:cog"], ["profile", "mdi:account"],
+];
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const isUrl = (p) => /^https?:\/\//i.test(p || "");
+const firstSeg = (p) => (p || "").split(/[?#]/)[0].split("/").filter(Boolean)[0] || "";
+const strings = (hass) => STRINGS[(hass?.language || navigator.language || "en").toLowerCase().startsWith("da") ? "da" : "en"];
+const getHass = () => document.querySelector("home-assistant")?.hass;
+const DEFAULT_CONFIG = { dashboards: [], buttons: [], options: { labels: true, mobile_only: false, haptics: true } };
+const normalize = (c) => ({
+  dashboards: [...(c?.dashboards || [])],
+  buttons: clone(c?.buttons || []),
+  options: { ...DEFAULT_CONFIG.options, ...(c?.options || {}) },
+});
+
+function haptic(type = "selection") {
+  window.dispatchEvent(new CustomEvent("haptic", { detail: type }));
+}
+
+function navigate(path) {
+  if (isUrl(path)) {
+    window.open(path, "_blank", "noopener");
+    return;
+  }
+  if (location.pathname + location.search === path || location.pathname === path) {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  history.pushState(null, "", path);
+  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+}
+
+/** The button whose path matches the current page best (longest prefix). */
+function activeIndex(buttons, pathname) {
+  const here = pathname.replace(/\/+$/, "");
+  let best = -1;
+  let score = -1;
+  buttons.forEach((b, i) => {
+    if (isUrl(b.path)) return;
+    const p = (b.path || "").split(/[?#]/)[0].replace(/\/+$/, "");
+    if (!p) return;
+    let s = -1;
+    if (here === p) s = 10000 + p.length;
+    else if (here.startsWith(p + "/")) s = p.length;
+    if (s > score) {
+      score = s;
+      best = i;
+    }
+  });
+  return best;
+}
+
+/** Hide buttons for panels the signed-in user cannot open (hass.panels is already filtered per user). */
+function visibleButtons(hass, buttons) {
+  return buttons.filter((b) => {
+    if (isUrl(b.path)) return true;
+    const seg = firstSeg(b.path);
+    if (!seg || !hass?.panels) return true;
+    return Object.prototype.hasOwnProperty.call(hass.panels, seg);
+  });
+}
+
+function findHuiRoot() {
+  try {
+    const main = document.querySelector("home-assistant")?.shadowRoot?.querySelector("home-assistant-main");
+    const panel = main?.shadowRoot?.querySelector("ha-panel-lovelace");
+    return panel?.shadowRoot?.querySelector("hui-root") || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/* ---------------------------- The bar element ---------------------------- */
+
+const BAR_CSS = `
+  :host {
+    --gnb-surface: rgb(255 255 255 / .6);
+    --gnb-border: rgb(255 255 255 / .6);
+    --gnb-hi: rgb(255 255 255 / .75);
+    --gnb-fg: rgb(28 28 34 / .6);
+    --gnb-accent: var(--gs-accent, var(--primary-color, #03a9f4));
+    position: fixed; z-index: 6; display: block;
+    left: var(--gnb-center, 50%);
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    width: min(calc(var(--gnb-avail, 100vw) - 24px), calc(var(--gnb-n, 4) * 88px + 12px));
+    max-width: 580px;
+    -webkit-tap-highlight-color: transparent;
+    font-family: var(--ha-font-family-body, Roboto, system-ui, sans-serif);
+    animation: gnb-in .4s cubic-bezier(.2, .9, .3, 1.15);
+  }
+  :host([dark]) {
+    --gnb-surface: rgb(28 28 34 / .55);
+    --gnb-border: rgb(255 255 255 / .14);
+    --gnb-hi: rgb(255 255 255 / .12);
+    --gnb-fg: rgb(255 255 255 / .62);
+  }
+  :host([preview]) { position: relative; left: auto; bottom: auto; transform: none; margin: 0 auto; z-index: auto; animation: none; width: min(100%, calc(var(--gnb-n, 4) * 88px + 12px)); }
+  :host([hidden]) { display: none; }
+  .bar {
+    position: relative; display: flex; padding: 6px; border-radius: 30px;
+    background: var(--gnb-surface);
+    -webkit-backdrop-filter: blur(var(--gs-blur, 22px)) saturate(var(--gs-saturate, 1.8));
+    backdrop-filter: blur(var(--gs-blur, 22px)) saturate(var(--gs-saturate, 1.8));
+    border: .5px solid var(--gnb-border);
+    box-shadow: 0 14px 34px -10px rgb(0 0 0 / .32), 0 2px 6px rgb(0 0 0 / .06), inset 0 1px 0 var(--gnb-hi);
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .ind {
+    position: absolute; top: 6px; bottom: 6px; left: 0; width: 0; border-radius: 24px; opacity: 0; pointer-events: none;
+    background: color-mix(in srgb, var(--gnb-accent) 17%, transparent);
+    box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--gnb-accent) 32%, transparent), inset 0 1px 0 var(--gnb-hi);
+    transition: transform .42s cubic-bezier(.3, 1.35, .5, 1), width .42s cubic-bezier(.3, 1.35, .5, 1), opacity .2s ease;
+  }
+  .bar.drag .ind { transition: transform .06s linear, width .25s ease, opacity .2s ease; }
+  .bar.drag .ind { background: color-mix(in srgb, var(--gnb-accent) 24%, transparent); }
+  .item {
+    flex: 1 1 0; min-width: 0; position: relative; z-index: 1;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    height: 54px; padding: 0 4px; border: 0; border-radius: 24px; background: none; cursor: pointer;
+    color: var(--gnb-fg); font: inherit; transition: color .2s ease;
+  }
+  :host(:not([labels])) .item { height: 48px; }
+  .item ha-icon { --mdc-icon-size: 24px; transition: transform .3s cubic-bezier(.3, 1.5, .5, 1); }
+  .item span { font-size: 11px; font-weight: 600; line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .01em; }
+  .item.on, .item.hot { color: var(--gnb-accent); }
+  .item.on ha-icon, .item.hot ha-icon { transform: scale(1.1); }
+  .item.press ha-icon { transform: scale(.88); }
+  .item:focus-visible { outline: 2px solid var(--gnb-accent); outline-offset: -2px; }
+  @keyframes gnb-in { from { opacity: 0; transform: translate(-50%, 28px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .bar { background: var(--card-background-color, #fff); }
+  }
+  @media (prefers-reduced-motion: reduce) { :host { animation: none; } .ind, .item ha-icon { transition: none; } }
+`;
+
+class GlowNavBarElement extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._data = { buttons: [], active: -1, labels: true, haptics: true };
+    this._key = "";
+    this._down = null;
+  }
+
+  setData(data) {
+    this._data = { ...this._data, ...data };
+    this.toggleAttribute("labels", !!this._data.labels);
+    this.toggleAttribute("dark", !!this._data.dark);
+    this.style.setProperty("--gnb-n", String(Math.max(1, this._data.buttons.length)));
+    const key = JSON.stringify([this._data.buttons, this._data.labels]);
+    if (key !== this._key) {
+      this._key = key;
+      this._render();
+    } else {
+      this._mark();
+    }
+  }
+
+  connectedCallback() {
+    this._ro = new ResizeObserver(() => this._placeInd(false));
+    this._ro.observe(this);
+  }
+
+  disconnectedCallback() {
+    this._ro?.disconnect();
+  }
+
+  _render() {
+    const { buttons, labels } = this._data;
+    this.shadowRoot.innerHTML = `<style>${BAR_CSS}</style>
+      <nav class="bar" role="navigation"><div class="ind"></div>
+        ${buttons.map((b, i) => `<button class="item" data-i="${i}" aria-label="${esc(b.label || b.path)}" title="${esc(b.label || "")}">
+          <ha-icon icon="${esc(b.icon || "mdi:circle-outline")}"></ha-icon>${labels && b.label ? `<span>${esc(b.label)}</span>` : ""}
+        </button>`).join("")}
+      </nav>`;
+    this._bar = this.shadowRoot.querySelector(".bar");
+    this._ind = this.shadowRoot.querySelector(".ind");
+    this._items = [...this.shadowRoot.querySelectorAll(".item")];
+    this._bind();
+    this._mark(true);
+  }
+
+  _mark(instant = false) {
+    this._items?.forEach((el, i) => {
+      el.classList.toggle("on", i === this._data.active);
+      if (i === this._data.active) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
+    if (!this._down?.moved) requestAnimationFrame(() => this._placeInd(instant));
+  }
+
+  _placeInd(instant) {
+    const ind = this._ind;
+    const el = this._items?.[this._data.active];
+    if (!ind) return;
+    if (!el || !el.offsetWidth) {
+      ind.style.opacity = "0";
+      return;
+    }
+    if (instant) ind.style.transition = "none";
+    ind.style.width = `${el.offsetWidth}px`;
+    ind.style.transform = `translateX(${el.offsetLeft}px)`;
+    ind.style.opacity = "1";
+    if (instant) {
+      void ind.offsetWidth;
+      ind.style.transition = "";
+    }
+  }
+
+  _nearest(x) {
+    let best = 0;
+    let dist = Infinity;
+    this._items.forEach((el, i) => {
+      const r = el.getBoundingClientRect();
+      const d = Math.abs(x - (r.left + r.width / 2));
+      if (d < dist) {
+        dist = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  _bind() {
+    const bar = this._bar;
+    const vibe = () => this._data.haptics && haptic("selection");
+    bar.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !this._items.length) return;
+      const item = e.target.closest?.(".item");
+      this._down = { x: e.clientX, id: e.pointerId, moved: false, idx: item ? Number(item.dataset.i) : this._nearest(e.clientX) };
+      item?.classList.add("press");
+      // Mouse needs explicit capture; touch already has implicit capture on the pressed child.
+      if (e.pointerType === "mouse") bar.setPointerCapture(e.pointerId);
+    });
+    bar.addEventListener("pointermove", (e) => {
+      const d = this._down;
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.moved && Math.abs(e.clientX - d.x) < 8) return;
+      if (!d.moved) {
+        d.moved = true;
+        bar.classList.add("drag");
+        this._items.forEach((el) => el.classList.remove("press"));
+      }
+      const idx = this._nearest(e.clientX);
+      if (idx !== d.idx) {
+        d.idx = idx;
+        vibe();
+      }
+      this._items.forEach((el, i) => el.classList.toggle("hot", i === idx));
+      const br = bar.getBoundingClientRect();
+      const w = this._items[idx].offsetWidth;
+      const left = Math.min(br.width - 6 - w, Math.max(6, e.clientX - br.left - w / 2));
+      this._ind.style.opacity = "1";
+      this._ind.style.width = `${w}px`;
+      this._ind.style.transform = `translateX(${left}px)`;
+    });
+    const end = (e, cancel) => {
+      const d = this._down;
+      if (!d || e.pointerId !== d.id) return;
+      this._down = null;
+      bar.classList.remove("drag");
+      this._items.forEach((el) => el.classList.remove("press", "hot"));
+      if (!cancel) {
+        const idx = d.moved ? this._nearest(e.clientX) : d.idx;
+        if (!d.moved) vibe();
+        this._select(idx);
+      }
+      this._placeInd(false);
+    };
+    bar.addEventListener("pointerup", (e) => end(e, false));
+    bar.addEventListener("pointercancel", (e) => end(e, true));
+    // Keyboard activation (Enter/Space) arrives as a click with detail 0.
+    bar.addEventListener("click", (e) => {
+      const item = e.target.closest?.(".item");
+      if (item && e.detail === 0) this._select(Number(item.dataset.i));
+    });
+  }
+
+  _select(idx) {
+    const b = this._data.buttons[idx];
+    if (!b) return;
+    if (!isUrl(b.path)) this._data.active = idx;
+    this._mark();
+    this.dispatchEvent(new CustomEvent("glow-nav-select", { detail: { index: idx, button: b }, bubbles: true, composed: true }));
+  }
+}
+
+if (!customElements.get("glow-nav-bar")) customElements.define("glow-nav-bar", GlowNavBarElement);
+
+/* ---------------------- Controller: runs on every page --------------------- */
+
+const PAD_ID = "glow-nav-bar-pad";
+
+class GlowNavController {
+  constructor() {
+    this.config = null;
+    this.el = null;
+    this._padded = null;
+    this._listeners = new Set();
+    this._start();
+  }
+
+  on(fn) {
+    this._listeners.add(fn);
+    return () => this._listeners.delete(fn);
+  }
+
+  async _start() {
+    let hass = getHass();
+    while (!hass?.connection) {
+      await new Promise((r) => setTimeout(r, 400));
+      hass = getHass();
+    }
+    const sub = () =>
+      hass.connection
+        .subscribeMessage((cfg) => {
+          this.config = cfg ? normalize(cfg) : null;
+          this._listeners.forEach((fn) => fn(this.config));
+          this.update();
+        }, { type: `${WS}/subscribe` })
+        .catch((e) => console.warn("Glow Nav Bar: subscribe failed", e));
+    sub();
+    hass.connection.addEventListener?.("ready", () => sub());
+
+    const kick = () => requestAnimationFrame(() => this.update());
+    window.addEventListener("location-changed", kick);
+    window.addEventListener("popstate", kick);
+    window.addEventListener("resize", kick);
+    // Cheap safety net: catches edit mode, theme switches, sidebar toggles and late renders.
+    setInterval(() => this.update(), 1000);
+  }
+
+  update() {
+    const hass = getHass();
+    const cfg = this.config;
+    let show = !!(hass && cfg && cfg.buttons.length && cfg.dashboards.includes(firstSeg(location.pathname)));
+    if (show && cfg.options.mobile_only && window.innerWidth > MOBILE_MAX) show = false;
+    if (show && new URLSearchParams(location.search).has("edit")) show = false;
+    const root = show ? findHuiRoot() : null;
+    if (show && (!root || root.lovelace?.editMode)) show = false;
+    const buttons = show ? visibleButtons(hass, cfg.buttons) : [];
+    if (!buttons.length) {
+      this._hide();
+      return;
+    }
+    if (!this.el) {
+      this.el = document.createElement("glow-nav-bar");
+      this.el.addEventListener("glow-nav-select", (e) => navigate(e.detail.button.path));
+    }
+    if (!this.el.isConnected) document.body.appendChild(this.el);
+    this.el.hidden = false;
+    this.el.setData({
+      buttons,
+      active: activeIndex(buttons, location.pathname),
+      labels: cfg.options.labels,
+      haptics: cfg.options.haptics,
+      dark: !!hass.themes?.darkMode,
+    });
+    const r = root.getBoundingClientRect();
+    if (r.width > 0) {
+      this.el.style.setProperty("--gnb-center", `${Math.round(r.left + r.width / 2)}px`);
+      this.el.style.setProperty("--gnb-avail", `${Math.round(r.width)}px`);
+    }
+    this._pad(root, cfg.options.labels ? 96 : 90);
+  }
+
+  /** Give the view room at the bottom so the last cards can scroll clear of the bar. */
+  _pad(root, px) {
+    if (this._padded && this._padded !== root) this._unpad();
+    const sr = root.shadowRoot;
+    if (!sr) return;
+    let st = sr.getElementById(PAD_ID);
+    if (!st) {
+      st = document.createElement("style");
+      st.id = PAD_ID;
+      sr.appendChild(st);
+    }
+    const css = `#view, hui-view-container { padding-bottom: calc(${px}px + env(safe-area-inset-bottom, 0px)) !important; }`;
+    if (st.textContent !== css) st.textContent = css;
+    this._padded = root;
+  }
+
+  _unpad() {
+    this._padded?.shadowRoot?.getElementById(PAD_ID)?.remove();
+    this._padded = null;
+  }
+
+  _hide() {
+    if (this.el) this.el.hidden = true;
+    this._unpad();
+  }
+}
+
+if (!window.__glowNavBar) {
+  window.__glowNavBar = new GlowNavController();
+  console.info(`%c GLOW NAV BAR %c ${VERSION} `, "background:#7c5cff;color:#fff;border-radius:3px 0 0 3px;padding:2px 4px", "background:#2b2b33;color:#fff;border-radius:0 3px 3px 0;padding:2px 4px");
+}
+
+/* ------------------------- The "Navigation" panel ------------------------- */
+
+async function loadDashboards(hass) {
+  const list = await hass.callWS({ type: "lovelace/dashboards/list" }).catch(() => []);
+  const defTitle = hass.panels?.lovelace?.title || "Overview";
+  const all = [{ url_path: "lovelace", title: defTitle, icon: "mdi:view-dashboard", require_admin: false, def: true }, ...list];
+  return Promise.all(all.map(async (d) => {
+    let views = [];
+    try {
+      const cfg = await hass.callWS({ type: "lovelace/config", url_path: d.def ? null : d.url_path, force: false });
+      views = (cfg?.views || []).map((v, i) => ({ path: v.path ?? String(i), title: v.title || v.path || `#${i + 1}`, icon: v.icon || null, subview: !!v.subview }));
+    } catch (e) {
+      // Strategy dashboards and dashboards without a stored config have no views to list.
+    }
+    return { url_path: d.url_path, title: d.title || d.url_path, icon: d.icon || "mdi:view-dashboard", require_admin: !!d.require_admin, views };
+  }));
+}
+
+class GlowNavBarPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._cfg = null;
+    this._saved = "";
+    this._dash = null;
+    this._custom = new Set();
+    this._msg = "";
+    this._err = "";
+    this._busy = false;
+  }
+
+  connectedCallback() {
+    // Properties set before this element was upgraded would shadow the setters.
+    for (const k of ["hass", "narrow", "panel"]) {
+      if (Object.prototype.hasOwnProperty.call(this, k)) {
+        const v = this[k];
+        delete this[k];
+        this[k] = v;
+      }
+    }
+  }
+
+  set hass(h) {
+    const first = !this._hass;
+    this._hass = h;
+    if (first) {
+      this._render();
+      this._load();
+    } else this._refreshHeader();
+  }
+  get hass() {
+    return this._hass;
+  }
+  set narrow(n) {
+    this._narrow = n;
+    this._refreshHeader();
+  }
+  set panel(p) {
+    this._panel = p;
+  }
+
+  get t() {
+    return strings(this._hass);
+  }
+
+  async _load() {
+    try {
+      const [cfg, dash] = await Promise.all([this._hass.callWS({ type: `${WS}/config` }), loadDashboards(this._hass)]);
+      this._cfg = normalize(cfg);
+      this._saved = JSON.stringify(this._cfg);
+      this._dash = dash;
+      const known = new Set(this._destinations().map((o) => o.value));
+      this._cfg.buttons.forEach((b) => !known.has(b.path) && this._custom.add(b.id));
+    } catch (e) {
+      this._err = `${this.t.errSave}: ${e.message || e}`;
+    }
+    this._render();
+  }
+
+  get _dirty() {
+    return !!this._cfg && JSON.stringify(this._cfg) !== this._saved;
+  }
+
+  _destinations() {
+    const t = this.t;
+    const out = [];
+    for (const d of this._dash || []) {
+      out.push({ group: d.title, value: `/${d.url_path}`, label: `${d.title} (${t.start})`, icon: d.icon, name: d.title });
+      for (const v of d.views) {
+        out.push({ group: d.title, value: `/${d.url_path}/${v.path}`, label: `${d.title} › ${v.title}`, icon: v.icon || d.icon, name: v.title });
+      }
+    }
+    for (const [p, icon] of OTHER_PAGES) {
+      if (this._hass?.panels?.[p]) out.push({ group: t.other, value: `/${p}`, label: t.pages[p] || p, icon, name: t.pages[p] || p });
+    }
+    return out;
+  }
+
+  _refreshHeader() {
+    const btn = this.shadowRoot.querySelector("ha-menu-button");
+    if (btn) {
+      btn.hass = this._hass;
+      btn.narrow = this._narrow;
+    }
+    const pv = this.shadowRoot.querySelector("glow-nav-bar[preview]");
+    if (pv && this._hass) pv.setData({ dark: !!this._hass.themes?.darkMode });
+  }
+
+  _css() {
+    return `
+      :host { display:block; min-height:100vh; background: var(--lovelace-background, var(--primary-background-color)); color: var(--primary-text-color); font-family: var(--ha-font-family-body, Roboto, sans-serif); }
+      .top { position:sticky; top:0; z-index:3; display:flex; align-items:center; gap:8px; height:var(--header-height,56px); padding:0 12px; background: var(--app-header-background-color); -webkit-backdrop-filter: var(--app-header-backdrop-filter, blur(14px)); backdrop-filter: var(--app-header-backdrop-filter, blur(14px)); color: var(--app-header-text-color, var(--primary-text-color)); }
+      .top h1 { font-size:20px; font-weight:500; margin:0; flex:1; }
+      .ver { font-size:12px; opacity:.7; }
+      .wrap { max-width: 860px; margin: 0 auto; padding: 16px 16px 140px; display:grid; gap:16px; }
+      .card { border-radius: var(--ha-card-border-radius, 20px); background: var(--ha-card-background, var(--card-background-color)); -webkit-backdrop-filter: var(--ha-card-backdrop-filter, none); backdrop-filter: var(--ha-card-backdrop-filter, none); border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color)); box-shadow: var(--ha-card-box-shadow, none); padding: 16px; }
+      h2 { font-size:15px; font-weight:600; margin:0 0 4px; }
+      p.sub { margin:0 0 12px; color: var(--secondary-text-color); font-size:13px; }
+      .note { margin:12px 0 0; color: var(--secondary-text-color); font-size:12px; }
+      .warn { color: var(--warning-color, #e6a100); font-size:13px; margin: 8px 0 0; }
+      .err { color: var(--error-color); font-size:13px; margin: 8px 0 0; }
+      .chips { display:flex; flex-wrap:wrap; gap:8px; }
+      .chip { display:inline-flex; align-items:center; gap:6px; padding: 7px 12px 7px 8px; border-radius: 999px; cursor:pointer; font-size:14px; background: rgb(127 127 127 / .12); border: 1px solid transparent; user-select:none; }
+      .chip input { display:none; }
+      .chip ha-icon { --mdc-icon-size: 18px; opacity:.75; }
+      .chip.on { background: color-mix(in srgb, var(--primary-color) 16%, transparent); border-color: color-mix(in srgb, var(--primary-color) 45%, transparent); color: var(--primary-color); }
+      .chip.on ha-icon { opacity:1; }
+      .chip .lock { font-size: 11px; opacity:.6; }
+      .rows { display:grid; gap:10px; }
+      .brow { display:grid; grid-template-columns: 44px minmax(0,1fr) minmax(0,1.4fr) auto; gap:8px; align-items:center; padding:10px; border-radius:16px; background: rgb(127 127 127 / .08); }
+      .brow .ic { width:44px; height:44px; border-radius:12px; display:flex; align-items:center; justify-content:center; background: color-mix(in srgb, var(--primary-color) 14%, transparent); color: var(--primary-color); }
+      .brow .fields { display:grid; gap:6px; min-width:0; }
+      .brow .dest { display:grid; gap:6px; min-width:0; }
+      .acts { display:flex; gap:2px; }
+      @media (max-width: 640px) {
+        .brow { grid-template-columns: 44px minmax(0,1fr) auto; }
+        .brow .dest { grid-column: 1 / -1; }
+        .brow .acts { grid-column: 3; grid-row: 1; flex-direction: column; }
+      }
+      label.f { display:grid; gap:3px; font-size:11px; color: var(--secondary-text-color); min-width:0; }
+      input[type=text], select { font: inherit; font-size:14px; color: var(--primary-text-color); background: var(--input-fill-color, rgb(127 127 127 / .1)); border: 1px solid var(--input-idle-line-color, rgb(127 127 127 / .3)); border-radius: 10px; padding: 8px 10px; min-width:0; width:100%; box-sizing:border-box; }
+      input[type=text]:focus, select:focus { outline: 2px solid var(--primary-color); outline-offset: -1px; }
+      ha-icon-picker { display:block; }
+      button { font: inherit; cursor:pointer; border:0; border-radius: 12px; padding: 9px 14px; background: var(--primary-color); color: var(--text-primary-color, #fff); font-weight: 500; }
+      button.ghost { background: rgb(127 127 127 / .14); color: var(--primary-text-color); }
+      button.icon { width:34px; height:34px; padding:0; display:inline-flex; align-items:center; justify-content:center; background:none; color: var(--secondary-text-color); border-radius:10px; }
+      button.icon:hover:not(:disabled) { background: rgb(127 127 127 / .14); color: var(--primary-text-color); }
+      button.icon ha-icon { --mdc-icon-size: 20px; }
+      button:disabled { opacity:.4; cursor:default; }
+      .addrow { margin-top: 12px; display:flex; gap:8px; align-items:center; }
+      .opt { display:flex; align-items:center; justify-content:space-between; gap:12px; padding: 8px 0; font-size:14px; }
+      .opt + .opt { border-top: 1px solid var(--divider-color); }
+      .sw { position:relative; width:44px; height:26px; flex:none; }
+      .sw input { opacity:0; width:0; height:0; position:absolute; }
+      .sw span { position:absolute; inset:0; border-radius:999px; background: rgb(127 127 127 / .35); transition: background .2s; cursor:pointer; }
+      .sw span::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: transform .2s; }
+      .sw input:checked + span { background: var(--primary-color); }
+      .sw input:checked + span::after { transform: translateX(18px); }
+      .pv { padding: 28px 12px; border-radius: 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary-color) 35%, transparent), rgb(127 127 127 / .15) 55%, color-mix(in srgb, var(--accent-color, #ff9800) 30%, transparent)); }
+      .savebar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 4; display:flex; align-items:center; gap:10px; padding: 8px 8px 8px 16px; border-radius: 999px; background: var(--ha-card-background, var(--card-background-color)); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); border: 1px solid var(--divider-color); box-shadow: 0 10px 30px -8px rgb(0 0 0 / .35); font-size:14px; white-space:nowrap; }
+      .savebar[hidden] { display:none; }
+      .savebar button { border-radius: 999px; }
+      .toast { color: var(--success-color, #43a047); font-size:13px; }
+      .empty { color: var(--secondary-text-color); font-size:14px; padding: 6px 0; }
+    `;
+  }
+
+  _iconField(b) {
+    if (customElements.get("ha-icon-picker")) return `<div class="picker" data-id="${esc(b.id)}"></div>`;
+    return `<input type="text" data-k="icon" data-id="${esc(b.id)}" value="${esc(b.icon)}" placeholder="mdi:home" spellcheck="false">`;
+  }
+
+  _render() {
+    const t = this.t;
+    const cfg = this._cfg;
+    const top = `<div class="top"><ha-menu-button></ha-menu-button><h1>${t.title}</h1><span class="ver">Glow Nav Bar v${VERSION}</span></div>`;
+    if (!cfg || !this._dash) {
+      this.shadowRoot.innerHTML = `<style>${this._css()}</style>${top}<div class="wrap"><div class="card"><div class="empty">${this._err ? `<span class="err">${esc(this._err)}</span>` : t.loading}</div></div></div>`;
+      this._refreshHeader();
+      return;
+    }
+    const dests = this._destinations();
+    const groups = [...new Set(dests.map((d) => d.group))];
+    const destSelect = (b) => {
+      const custom = this._custom.has(b.id);
+      return `<select data-k="dest" data-id="${esc(b.id)}">
+        ${groups.map((g) => `<optgroup label="${esc(g)}">${dests.filter((d) => d.group === g).map((d) => `<option value="${esc(d.value)}" ${!custom && d.value === b.path ? "selected" : ""}>${esc(d.label)}</option>`).join("")}</optgroup>`).join("")}
+        <option value="__custom" ${custom ? "selected" : ""}>${t.custom}</option>
+      </select>${custom ? `<input type="text" data-k="path" data-id="${esc(b.id)}" value="${esc(b.path)}" placeholder="${esc(t.customPh)}" spellcheck="false">` : ""}`;
+    };
+    const n = cfg.buttons.length;
+    const rows = cfg.buttons.map((b, i) => `<div class="brow">
+        <div class="ic"><ha-icon icon="${esc(b.icon || "mdi:circle-outline")}"></ha-icon></div>
+        <div class="fields">
+          <label class="f">${t.label}<input type="text" data-k="label" data-id="${esc(b.id)}" value="${esc(b.label)}" maxlength="40"></label>
+          <label class="f">${t.icon}${this._iconField(b)}</label>
+        </div>
+        <div class="dest"><label class="f">${t.dest}${destSelect(b)}</label></div>
+        <div class="acts">
+          <button class="icon" data-act="up" data-i="${i}" title="${t.up}" ${i === 0 ? "disabled" : ""}><ha-icon icon="mdi:arrow-up"></ha-icon></button>
+          <button class="icon" data-act="down" data-i="${i}" title="${t.down}" ${i === n - 1 ? "disabled" : ""}><ha-icon icon="mdi:arrow-down"></ha-icon></button>
+          <button class="icon" data-act="del" data-i="${i}" title="${t.remove}"><ha-icon icon="mdi:close"></ha-icon></button>
+        </div>
+      </div>`).join("");
+    const chips = this._dash.map((d) => {
+      const on = cfg.dashboards.includes(d.url_path);
+      return `<label class="chip ${on ? "on" : ""}"><input type="checkbox" data-dash="${esc(d.url_path)}" ${on ? "checked" : ""}><ha-icon icon="${esc(d.icon)}"></ha-icon>${esc(d.title)}${d.require_admin ? `<ha-icon class="lock" icon="mdi:shield-account" title="admin"></ha-icon>` : ""}</label>`;
+    }).join("");
+    const opt = (k, label) => `<div class="opt"><span>${label}</span><label class="sw"><input type="checkbox" data-opt="${k}" ${cfg.options[k] ? "checked" : ""}><span></span></label></div>`;
+
+    this.shadowRoot.innerHTML = `<style>${this._css()}</style>${top}
+      <div class="wrap">
+        <div class="card">
+          <h2>${t.dashTitle}</h2><p class="sub">${t.dashSub}</p>
+          <div class="chips">${chips}</div>
+          ${cfg.dashboards.length ? "" : `<p class="warn">${t.noDash}</p>`}
+        </div>
+        <div class="card">
+          <h2>${t.btnTitle}</h2><p class="sub">${t.btnSub}</p>
+          <div class="rows">${rows || `<div class="empty">${t.noButtons}</div>`}</div>
+          <div class="addrow"><button class="ghost" data-act="add" ${n >= MAX_BUTTONS ? "disabled" : ""}>+ ${t.add}</button></div>
+          <p class="note">${t.adminNote}</p>
+        </div>
+        <div class="card">
+          <h2>${t.preview}</h2><p class="sub">${t.previewSub}</p>
+          <div class="pv"><glow-nav-bar preview></glow-nav-bar></div>
+        </div>
+        <div class="card">
+          <h2>${t.optTitle}</h2>
+          ${opt("labels", t.optLabels)}${opt("mobile_only", t.optMobile)}${opt("haptics", t.optHaptics)}
+        </div>
+      </div>
+      <div class="savebar" hidden></div>`;
+    this._refreshHeader();
+    this._mountPickers();
+    this._updatePreview();
+    this._bind();
+    this._updateSaveBar();
+  }
+
+  _updateSaveBar() {
+    const bar = this.shadowRoot.querySelector(".savebar");
+    if (!bar) return;
+    const t = this.t;
+    const dirty = this._dirty;
+    bar.hidden = !(dirty || this._msg || this._err);
+    if (bar.hidden) return;
+    bar.innerHTML = `${this._err ? `<span class="err" style="margin:0">${esc(this._err)}</span>` : dirty ? `<span>${t.unsaved}</span>` : `<span class="toast">${t.saved}</span>`}
+      ${dirty ? `<button class="ghost" data-act="revert" ${this._busy ? "disabled" : ""}>${t.revert}</button><button data-act="save" ${this._busy ? "disabled" : ""}>${this._busy ? "…" : t.save}</button>` : ""}`;
+    bar.querySelector('[data-act="revert"]')?.addEventListener("click", () => this._revert());
+    bar.querySelector('[data-act="save"]')?.addEventListener("click", () => this._save());
+  }
+
+  _revert() {
+    this._cfg = JSON.parse(this._saved);
+    this._custom.clear();
+    const known = new Set(this._destinations().map((o) => o.value));
+    this._cfg.buttons.forEach((b) => !known.has(b.path) && this._custom.add(b.id));
+    this._err = "";
+    this._msg = "";
+    this._render();
+  }
+
+  _mountPickers() {
+    if (!customElements.get("ha-icon-picker")) return;
+    this.shadowRoot.querySelectorAll(".picker").forEach((host) => {
+      const b = this._cfg.buttons.find((x) => x.id === host.dataset.id);
+      if (!b) return;
+      const p = document.createElement("ha-icon-picker");
+      p.hass = this._hass;
+      p.value = b.icon;
+      p.addEventListener("value-changed", (e) => {
+        b.icon = e.detail?.value || "";
+        this._softUpdate(b.id);
+      });
+      host.appendChild(p);
+    });
+  }
+
+  _updatePreview() {
+    const pv = this.shadowRoot.querySelector("glow-nav-bar[preview]");
+    if (!pv || !this._cfg) return;
+    const buttons = this._cfg.buttons;
+    if (!this._pvBound) this._pvBound = new WeakSet();
+    if (!this._pvBound.has(pv)) {
+      this._pvBound.add(pv);
+      pv.addEventListener("glow-nav-select", (e) => {
+        this._pvActive = e.detail.index;
+      });
+    }
+    pv.hidden = !buttons.length;
+    pv.setData({
+      buttons,
+      active: Math.min(this._pvActive ?? 0, buttons.length - 1),
+      labels: this._cfg.options.labels,
+      haptics: false,
+      dark: !!this._hass?.themes?.darkMode,
+    });
+  }
+
+  /** Update preview, row icon and save bar without rebuilding inputs (keeps focus). */
+  _softUpdate(id) {
+    const b = this._cfg.buttons.find((x) => x.id === id);
+    const i = this._cfg.buttons.indexOf(b);
+    const ic = this.shadowRoot.querySelectorAll(".brow .ic ha-icon")[i];
+    if (ic && b) ic.setAttribute("icon", b.icon || "mdi:circle-outline");
+    this._updatePreview();
+    this._msg = "";
+    this._err = "";
+    this._updateSaveBar();
+  }
+
+  _bind() {
+    const $$ = (s) => [...this.shadowRoot.querySelectorAll(s)];
+    const cfg = this._cfg;
+    const byId = (id) => cfg.buttons.find((x) => x.id === id);
+    $$("[data-dash]").forEach((el) => el.addEventListener("change", () => {
+      const u = el.dataset.dash;
+      cfg.dashboards = el.checked ? [...new Set([...cfg.dashboards, u])] : cfg.dashboards.filter((x) => x !== u);
+      this._touch();
+    }));
+    $$("[data-opt]").forEach((el) => el.addEventListener("change", () => {
+      cfg.options[el.dataset.opt] = el.checked;
+      this._touch();
+    }));
+    $$("input[data-k]").forEach((el) => el.addEventListener("input", () => {
+      const b = byId(el.dataset.id);
+      if (!b) return;
+      b[el.dataset.k] = el.dataset.k === "label" ? el.value : el.value.trim();
+      this._softUpdate(b.id);
+    }));
+    $$("select[data-k=dest]").forEach((el) => el.addEventListener("change", () => {
+      const b = byId(el.dataset.id);
+      if (!b) return;
+      if (el.value === "__custom") {
+        this._custom.add(b.id);
+        b.path = "/";
+      } else {
+        this._custom.delete(b.id);
+        const prev = this._destinations().find((d) => d.value === b.path);
+        const d = this._destinations().find((x) => x.value === el.value);
+        b.path = el.value;
+        // Fill name and icon from the destination when they are empty or still the previous defaults.
+        if (d && (!b.label || (prev && b.label === prev.name))) b.label = d.name;
+        if (d?.icon && (!b.icon || b.icon === "mdi:circle-outline" || (prev && b.icon === prev.icon))) b.icon = d.icon;
+      }
+      this._touch();
+    }));
+    $$(".wrap [data-act]").forEach((el) => el.addEventListener("click", () => {
+      const act = el.dataset.act;
+      const i = Number(el.dataset.i);
+      const list = cfg.buttons;
+      if (act === "add" && list.length < MAX_BUTTONS) {
+        list.push({ id: Math.random().toString(36).slice(2, 10), icon: "mdi:circle-outline", label: "", path: "" });
+        const nb = list[list.length - 1];
+        const first = this._destinations()[0];
+        if (first) {
+          nb.path = first.value;
+          nb.label = first.name;
+          nb.icon = first.icon || nb.icon;
+        }
+      } else if (act === "up" && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
+      else if (act === "down" && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
+      else if (act === "del") {
+        this._custom.delete(list[i]?.id);
+        list.splice(i, 1);
+      } else if (act === "save") {
+        this._save();
+        return;
+      }
+      this._touch();
+    }));
+  }
+
+  _touch() {
+    this._msg = "";
+    this._err = "";
+    this._render();
+  }
+
+  async _save() {
+    const t = this.t;
+    const bad = this._cfg.buttons.find((b) => !(isUrl(b.path) || /^\/\S*/.test(b.path || "")) || (b.path || "") === "/");
+    if (bad) {
+      this._err = t.errPath.replace("{n}", bad.label || bad.icon || "?");
+      this._render();
+      return;
+    }
+    this._busy = true;
+    this._render();
+    try {
+      const res = await this._hass.callWS({ type: `${WS}/config/save`, config: this._cfg });
+      this._cfg = normalize(res);
+      this._saved = JSON.stringify(this._cfg);
+      this._msg = t.saved;
+      this._err = "";
+      setTimeout(() => {
+        if (this._msg && !this._dirty) {
+          this._msg = "";
+          this._render();
+        }
+      }, 3500);
+    } catch (e) {
+      this._err = `${t.errSave}: ${e.message || e.code || e}`;
+    }
+    this._busy = false;
+    this._render();
+  }
+}
+
+if (!customElements.get("glow-nav-bar-panel")) customElements.define("glow-nav-bar-panel", GlowNavBarPanel);

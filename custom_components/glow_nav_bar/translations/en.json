@@ -1,0 +1,11 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Glow Nav Bar",
+        "description": "Adds a glass bottom navigation bar and a Navigation panel in the sidebar, where you choose the buttons and which dashboards show the bar."
+      }
+    },
+    "abort": { "single_instance_allowed": "Glow Nav Bar is already set up." }
+  }
+}
