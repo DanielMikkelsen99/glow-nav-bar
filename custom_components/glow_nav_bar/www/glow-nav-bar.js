@@ -10,7 +10,7 @@
  *  2. <glow-nav-bar-panel> is the "Navigation" sidebar panel where an admin
  *     picks the buttons (icon, name, destination) and the dashboards.
  */
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 const WS = "glow_nav_bar";
 const MAX_BUTTONS = 7;
 const MOBILE_MAX = 870;
