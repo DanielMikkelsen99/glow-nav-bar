@@ -21,6 +21,10 @@ A glass navigation bar pinned to the bottom of the screen, like the tab bar in a
 
 ### Marketplace (HACS)
 
+[![Open your Home Assistant instance and open this repository in the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DanielMikkelsen99&repository=glow-nav-bar&category=integration)
+
+Or by hand:
+
 1. **Settings → Marketplace → ⋮ → Custom repositories**, add `https://github.com/DanielMikkelsen99/glow-nav-bar` as an **Integration**.
 2. Download **Glow Nav Bar** and restart Home Assistant.
 3. **Settings → Devices & services → Add integration → Glow Nav Bar.**
