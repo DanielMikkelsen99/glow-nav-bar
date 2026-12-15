@@ -1,7 +1,7 @@
 """Constants for Glow Nav Bar."""
 
 DOMAIN = "glow_nav_bar"
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 
 URL_BASE = "/glow_nav_bar"
 JS_FILE = "glow-nav-bar.js"

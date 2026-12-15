@@ -11,6 +11,8 @@ A glass navigation bar pinned to the bottom of the screen, like the tab bar in a
 - **Up to 7 buttons.** Each one goes to a dashboard, a view, another Home Assistant page (Energy, Map, Logbook, To-do lists…), a custom path or an external URL. Picking a destination fills in its name and icon, which you can change.
 - **Highlights where you are.** The button that matches the current page gets a glass pill, which slides to the next page when you navigate.
 - **Slide to switch.** Put a finger on the bar and drag: the pill follows your finger and you land on the button you let go of. Tapping works too, and so does the keyboard.
+- **Badges.** Give a button an entity and it shows how many things are waiting: a number for a to-do list or a counter, a red dot for a leak sensor, an open door or anything else that is on. Nothing is shown at 0 or off.
+- **Long press.** Hold a button for half a second to turn off all lights, run a scene, script or automation, toggle a light or switch, or go to another page. A short message tells what happened. Actions run as the signed-in user, with that user's permissions.
 - **Liquid glass**: a thin tint over a strong blur, a bright rim and a specular sheen, in light and dark mode. With [Glass Studio](https://github.com/DanielMikkelsen99/glass-studio) it uses your blur, colour boost and accent colour.
 - **Respects permissions.** A button for a page a user cannot open, such as an admin-only dashboard, is hidden for that user.
 - **Stays out of the way.** Hidden while you edit a dashboard, and dashboards get extra space at the bottom so the last cards can scroll clear of the bar.
