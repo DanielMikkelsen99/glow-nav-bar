@@ -10,7 +10,7 @@
  *  2. <glow-nav-bar-panel> is the "Navigation" sidebar panel where an admin
  *     picks the buttons (icon, name, destination) and the dashboards.
  */
-const VERSION = "1.1.1";
+const VERSION = "1.1.2";
 const WS = "glow_nav_bar";
 const MAX_BUTTONS = 7;
 const MOBILE_MAX = 870;
@@ -419,6 +419,7 @@ if (!customElements.get("glow-nav-bar")) customElements.define("glow-nav-bar", G
 /* ---------------------- Controller: runs on every page --------------------- */
 
 const PAD_ID = "glow-nav-bar-pad";
+const SUB_RETRIES = 10;
 
 class GlowNavController {
   constructor() {
@@ -440,16 +441,8 @@ class GlowNavController {
       await new Promise((r) => setTimeout(r, 400));
       hass = getHass();
     }
-    const sub = () =>
-      hass.connection
-        .subscribeMessage((cfg) => {
-          this.config = cfg ? normalize(cfg) : null;
-          this._listeners.forEach((fn) => fn(this.config));
-          this.update();
-        }, { type: `${WS}/subscribe` })
-        .catch((e) => console.warn("Glow Nav Bar: subscribe failed", e));
-    sub();
-    hass.connection.addEventListener?.("ready", () => sub());
+    this._subscribe(hass.connection);
+    hass.connection.addEventListener?.("ready", () => this._subscribe(hass.connection));
 
     const kick = () => requestAnimationFrame(() => this.update());
     window.addEventListener("location-changed", kick);
@@ -457,6 +450,31 @@ class GlowNavController {
     window.addEventListener("resize", kick);
     // Cheap safety net: catches edit mode, theme switches, sidebar toggles and late renders.
     setInterval(() => this.update(), 1000);
+  }
+
+  /**
+   * One live subscription per connection. The connection's own resubscribe is off:
+   * it would add a second one next to ours after every reconnect, and it gives up
+   * when Home Assistant is still starting and does not know the command yet.
+   */
+  _subscribe(conn, attempt = 0) {
+    clearTimeout(this._subT);
+    const run = (this._subRun = (this._subRun || 0) + 1);
+    conn
+      .subscribeMessage((cfg) => {
+        if (run !== this._subRun) return;
+        this.config = cfg ? normalize(cfg) : null;
+        this._listeners.forEach((fn) => fn(this.config));
+        this.update();
+      }, { type: `${WS}/subscribe` }, { resubscribe: false })
+      .catch((e) => {
+        if (run !== this._subRun) return; // a newer connection has taken over
+        if (attempt >= SUB_RETRIES) {
+          console.warn("Glow Nav Bar: subscribe failed", e);
+          return;
+        }
+        this._subT = setTimeout(() => this._subscribe(conn, attempt + 1), Math.min(60000, 2000 * 2 ** attempt));
+      });
   }
 
   update() {
