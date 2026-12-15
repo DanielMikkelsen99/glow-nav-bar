@@ -6,14 +6,15 @@
  *  1. The controller runs on every page (loaded with add_extra_js_url). On the
  *     dashboards chosen in the panel it pins a glass navigation bar to the
  *     bottom of the screen, highlights the current page and lets you tap or
- *     slide between the buttons.
+ *     slide between the buttons. Buttons can carry a badge and a long press.
  *  2. <glow-nav-bar-panel> is the "Navigation" sidebar panel where an admin
  *     picks the buttons (icon, name, destination) and the dashboards.
  */
-const VERSION = "1.1.2";
+const VERSION = "1.2.0";
 const WS = "glow_nav_bar";
 const MAX_BUTTONS = 7;
 const MOBILE_MAX = 870;
+const HOLD_MS = 500;
 
 const STRINGS = {
   da: {
@@ -55,6 +56,24 @@ const STRINGS = {
     noDash: "Vælg mindst ét dashboard, ellers vises baren ingen steder.",
     adminNote: "Knapper til sider, en bruger ikke har adgang til (fx dashboards kun for administratorer), skjules automatisk for den bruger.",
     loading: "Henter dashboards…",
+    more: "Mærke og langt tryk",
+    badge: "Mærke fra entitet",
+    badgeHelp: "Et tal vises som tal (0 skjules). Tændt, åben, lækage og lignende vises som en rød prik.",
+    hold: "Langt tryk",
+    holdNone: "Ingenting",
+    holdNav: "Gå til…",
+    holdLights: "Sluk alt lys",
+    holdEntity: "Kør eller skift entitet…",
+    holdEntityHelp: "Scener, scripts og automationer køres. Lys, kontakter og lignende skiftes.",
+    entityPh: "fx todo.opgaver",
+    errEntity: "Knappen \"{n}\" mangler en gyldig entitet (fx light.stue).",
+    doneLights: "Alt lys er slukket",
+    doneRun: "{n} er kørt",
+    doneToggle: "{n} er skiftet",
+    failed: "Det lykkedes ikke: {e}",
+    missing: "{n} findes ikke",
+    waiting: "{n} venter",
+    attention: "kræver opmærksomhed",
     pages: { "energy": "Energi", "map": "Kort", "logbook": "Logbog", "history": "Historik", "todo": "Opgaver", "calendar": "Kalender", "media-browser": "Medier", "config": "Indstillinger", "profile": "Profil" },
   },
   en: {
@@ -96,6 +115,24 @@ const STRINGS = {
     noDash: "Pick at least one dashboard, otherwise the bar shows nowhere.",
     adminNote: "Buttons for pages a user cannot open (such as admin-only dashboards) are hidden for that user automatically.",
     loading: "Loading dashboards…",
+    more: "Badge and long press",
+    badge: "Badge from entity",
+    badgeHelp: "A number shows as a number (0 is hidden). On, open, a leak and the like show as a red dot.",
+    hold: "Long press",
+    holdNone: "Nothing",
+    holdNav: "Go to…",
+    holdLights: "Turn off all lights",
+    holdEntity: "Run or toggle entity…",
+    holdEntityHelp: "Scenes, scripts and automations are run. Lights, switches and the like are toggled.",
+    entityPh: "e.g. todo.tasks",
+    errEntity: "The button \"{n}\" needs a valid entity (e.g. light.living_room).",
+    doneLights: "All lights are off",
+    doneRun: "{n} was run",
+    doneToggle: "{n} was toggled",
+    failed: "That did not work: {e}",
+    missing: "{n} does not exist",
+    waiting: "{n} waiting",
+    attention: "needs attention",
     pages: { "energy": "Energy", "map": "Map", "logbook": "Logbook", "history": "History", "todo": "To-do lists", "calendar": "Calendar", "media-browser": "Media", "config": "Settings", "profile": "Profile" },
   },
 };
@@ -133,6 +170,60 @@ function navigate(path) {
   }
   history.pushState(null, "", path);
   window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+}
+
+const isEntity = (id) => /^[a-z0-9_]+\.[a-z0-9_]+$/.test(id || "");
+
+// States that mean "look here", for entities without a number.
+const ALERT_STATES = new Set(["on", "open", "opening", "unlocked", "jammed", "problem", "triggered", "pending", "error", "detected"]);
+
+/** What a button's badge shows: a number as text, "dot" for something that is on, or "" for nothing. */
+function badgeOf(hass, entityId) {
+  const s = entityId && hass?.states?.[entityId];
+  if (!s || s.state === "" || s.state === "unknown" || s.state === "unavailable") return "";
+  const n = Number(s.state);
+  if (Number.isFinite(n)) {
+    const r = Math.round(n);
+    return r === 0 ? "" : r > 99 ? "99+" : String(r);
+  }
+  return ALERT_STATES.has(s.state) ? "dot" : "";
+}
+
+function toast(message) {
+  document.querySelector("home-assistant")?.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+}
+
+// How to "run" an entity; everything else is toggled.
+const RUN_SERVICES = { scene: "turn_on", script: "turn_on", automation: "trigger", button: "press", input_button: "press" };
+
+/** Does what a long press is set to. The call is made as the signed-in user. */
+async function runHold(hass, hold) {
+  if (!hold) return;
+  if (hold.type === "navigate") {
+    navigate(hold.path);
+    return;
+  }
+  const t = strings(hass);
+  try {
+    if (hold.type === "lights_off") {
+      await hass.callService("light", "turn_off", { entity_id: "all" });
+      toast(t.doneLights);
+    } else if (hold.type === "entity") {
+      const id = hold.entity_id;
+      const s = hass.states?.[id];
+      const name = s?.attributes?.friendly_name || id;
+      if (!s) {
+        toast(t.missing.replace("{n}", name));
+        return;
+      }
+      const domain = id.split(".")[0];
+      const run = RUN_SERVICES[domain];
+      await hass.callService(run ? domain : "homeassistant", run || "toggle", { entity_id: id });
+      toast((run ? t.doneRun : t.doneToggle).replace("{n}", name));
+    }
+  } catch (e) {
+    toast(t.failed.replace("{e}", e?.message || e));
+  }
 }
 
 /** The button whose path matches the current page best (longest prefix). */
@@ -215,7 +306,7 @@ const BAR_CSS = `
     -webkit-backdrop-filter: blur(var(--gnb-blur, 26px)) saturate(var(--gnb-sat, 2));
     backdrop-filter: blur(var(--gnb-blur, 26px)) saturate(var(--gnb-sat, 2));
     box-shadow: var(--gnb-shadow), inset 0 1px 1px var(--gnb-rim-top), inset 0 -1px 1px var(--gnb-rim-bottom);
-    touch-action: none; user-select: none; -webkit-user-select: none;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
   /* Specular sheen on the upper half. */
   .bar::before {
@@ -253,13 +344,23 @@ const BAR_CSS = `
   .item.on, .item.hot { color: var(--gnb-accent); }
   .item.on ha-icon, .item.hot ha-icon { transform: scale(1.1); }
   .item.press ha-icon { transform: scale(.88); }
+  .wrapi { position: relative; display: flex; }
+  .badge {
+    position: absolute; top: -5px; left: calc(100% - 9px); box-sizing: border-box; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px;
+    background: var(--error-color, #db4437); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums;
+    box-shadow: 0 1px 4px rgb(0 0 0 / .3); pointer-events: none; animation: gnb-pop .3s cubic-bezier(.3, 1.6, .5, 1);
+  }
+  .badge.dot { min-width: 10px; width: 10px; height: 10px; padding: 0; top: -2px; left: calc(100% - 7px); }
+  .badge[hidden] { display: none; }
+  .item.held ha-icon { transform: scale(1.3); }
+  @keyframes gnb-pop { from { transform: scale(0); } to { transform: scale(1); } }
   .item:focus-visible { outline: 2px solid var(--gnb-accent); outline-offset: -2px; }
   @keyframes gnb-in { from { transform: translate(-50%, calc(100% + 40px)); } to { transform: translate(-50%, 0); } }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .bar { background: var(--card-background-color, #fff); }
     .bar::before { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) { :host { animation: none; } .ind, .item ha-icon { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { :host { animation: none; } .ind, .item ha-icon { transition: none; } .badge { animation: none; } }
 `;
 
 class GlowNavBarElement extends HTMLElement {
@@ -283,6 +384,23 @@ class GlowNavBarElement extends HTMLElement {
     } else {
       this._mark();
     }
+    this._badges();
+  }
+
+  /** Badges change often, so they are updated in place. `badges`: text per button, "dot" or "". */
+  _badges() {
+    const t = STRINGS[this._data.lang] || STRINGS.en;
+    this._items?.forEach((el, i) => {
+      const v = this._data.badges?.[i] || "";
+      const b = el.querySelector(".badge");
+      if (b.dataset.v === v) return;
+      b.dataset.v = v;
+      b.hidden = !v;
+      b.classList.toggle("dot", v === "dot");
+      b.textContent = v === "dot" ? "" : v;
+      const name = this._data.buttons[i].label || this._data.buttons[i].path;
+      el.setAttribute("aria-label", !v ? name : `${name}, ${v === "dot" ? t.attention : t.waiting.replace("{n}", v)}`);
+    });
   }
 
   connectedCallback() {
@@ -292,14 +410,17 @@ class GlowNavBarElement extends HTMLElement {
 
   disconnectedCallback() {
     this._ro?.disconnect();
+    clearTimeout(this._holdT);
   }
 
   _render() {
+    clearTimeout(this._holdT);
+    this._down = null;
     const { buttons, labels } = this._data;
     this.shadowRoot.innerHTML = `<style>${BAR_CSS}</style>
       <nav class="bar" role="navigation"><div class="ind"></div>
         ${buttons.map((b, i) => `<button class="item" data-i="${i}" aria-label="${esc(b.label || b.path)}" title="${esc(b.label || "")}">
-          <ha-icon icon="${esc(b.icon || "mdi:circle-outline")}"></ha-icon>${labels && b.label ? `<span>${esc(b.label)}</span>` : ""}
+          <div class="wrapi"><ha-icon icon="${esc(b.icon || "mdi:circle-outline")}"></ha-icon><b class="badge" hidden></b></div>${labels && b.label ? `<span>${esc(b.label)}</span>` : ""}
         </button>`).join("")}
       </nav>`;
     this._bar = this.shadowRoot.querySelector(".bar");
@@ -360,13 +481,27 @@ class GlowNavBarElement extends HTMLElement {
       item?.classList.add("press");
       // Mouse needs explicit capture; touch already has implicit capture on the pressed child.
       if (e.pointerType === "mouse") bar.setPointerCapture(e.pointerId);
+      clearTimeout(this._holdT);
+      const down = this._down;
+      const hold = item && this._data.buttons[down.idx]?.hold;
+      if (hold) {
+        this._holdT = setTimeout(() => {
+          if (this._down !== down || down.moved) return;
+          down.held = true;
+          item.classList.remove("press");
+          item.classList.add("held");
+          if (this._data.haptics) haptic("medium");
+          this.dispatchEvent(new CustomEvent("glow-nav-hold", { detail: { index: down.idx, hold }, bubbles: true, composed: true }));
+        }, HOLD_MS);
+      }
     });
     bar.addEventListener("pointermove", (e) => {
       const d = this._down;
-      if (!d || e.pointerId !== d.id) return;
+      if (!d || e.pointerId !== d.id || d.held) return;
       if (!d.moved && Math.abs(e.clientX - d.x) < 8) return;
       if (!d.moved) {
         d.moved = true;
+        clearTimeout(this._holdT);
         bar.classList.add("drag");
         this._items.forEach((el) => el.classList.remove("press"));
       }
@@ -387,9 +522,10 @@ class GlowNavBarElement extends HTMLElement {
       const d = this._down;
       if (!d || e.pointerId !== d.id) return;
       this._down = null;
+      clearTimeout(this._holdT);
       bar.classList.remove("drag");
-      this._items.forEach((el) => el.classList.remove("press", "hot"));
-      if (!cancel) {
+      this._items.forEach((el) => el.classList.remove("press", "hot", "held"));
+      if (!cancel && !d.held) {
         const idx = d.moved ? this._nearest(e.clientX) : d.idx;
         if (!d.moved) vibe();
         this._select(idx);
@@ -398,6 +534,8 @@ class GlowNavBarElement extends HTMLElement {
     };
     bar.addEventListener("pointerup", (e) => end(e, false));
     bar.addEventListener("pointercancel", (e) => end(e, true));
+    // A long press must not open the browser's own menu (Android, and right click).
+    bar.addEventListener("contextmenu", (e) => e.preventDefault());
     // Keyboard activation (Enter/Space) arrives as a click with detail 0.
     bar.addEventListener("click", (e) => {
       const item = e.target.closest?.(".item");
@@ -493,6 +631,7 @@ class GlowNavController {
     if (!this.el) {
       this.el = document.createElement("glow-nav-bar");
       this.el.addEventListener("glow-nav-select", (e) => navigate(e.detail.button.path));
+      this.el.addEventListener("glow-nav-hold", (e) => runHold(getHass(), e.detail.hold));
     }
     if (!this.el.isConnected) document.body.appendChild(this.el);
     this.el.hidden = false;
@@ -502,6 +641,8 @@ class GlowNavController {
       labels: cfg.options.labels,
       haptics: cfg.options.haptics,
       dark: !!hass.themes?.darkMode,
+      lang: strings(hass) === STRINGS.da ? "da" : "en",
+      badges: buttons.map((b) => badgeOf(hass, b.badge)),
     });
     const r = root.getBoundingClientRect();
     if (r.width > 0) {
@@ -576,6 +717,7 @@ class GlowNavBarPanel extends HTMLElement {
     this._saved = "";
     this._dash = null;
     this._custom = new Set();
+    this._open = new Set(); // buttons whose badge / long press fields are unfolded
     this._msg = "";
     this._err = "";
     this._busy = false;
@@ -690,7 +832,7 @@ class GlowNavBarPanel extends HTMLElement {
       btn.narrow = this._narrow;
     }
     const pv = this.shadowRoot.querySelector("glow-nav-bar[preview]");
-    if (pv && this._hass) pv.setData({ dark: !!this._hass.themes?.darkMode });
+    if (pv && this._hass && this._cfg) pv.setData({ dark: !!this._hass.themes?.darkMode, badges: this._cfg.buttons.map((b) => badgeOf(this._hass, b.badge)) });
   }
 
   _css() {
@@ -719,7 +861,13 @@ class GlowNavBarPanel extends HTMLElement {
       .brow .fields { display:grid; gap:6px; min-width:0; }
       .brow .dest { display:grid; gap:6px; min-width:0; }
       .acts { display:flex; gap:2px; }
+      details.more { grid-column: 1 / -1; min-width:0; }
+      details.more summary { cursor:pointer; font-size:13px; color: var(--primary-color); padding: 4px 2px; list-style-position: inside; }
+      .moreg { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:10px; padding-top:6px; align-items:start; }
+      .moreg .col { display:grid; gap:6px; min-width:0; }
+      .help { font-size:11px; color: var(--secondary-text-color); }
       @media (max-width: 640px) {
+        .moreg { grid-template-columns: minmax(0,1fr); }
         .brow { grid-template-columns: 44px minmax(0,1fr) auto; }
         .brow .dest { grid-column: 1 / -1; }
         .brow .acts { grid-column: 3; grid-row: 1; flex-direction: column; }
@@ -775,6 +923,18 @@ class GlowNavBarPanel extends HTMLElement {
         <option value="__custom" ${custom ? "selected" : ""}>${t.custom}</option>
       </select>${custom ? `<input type="text" data-k="path" data-id="${esc(b.id)}" value="${esc(b.path)}" placeholder="${esc(t.customPh)}" spellcheck="false">` : ""}`;
     };
+    const entityField = (b, k, value) => `<input type="text" list="gnb-entities" data-ent="${k}" data-id="${esc(b.id)}" value="${esc(value)}" placeholder="${esc(t.entityPh)}" autocapitalize="off" autocorrect="off" spellcheck="false">`;
+    const more = (b) => {
+      const type = b.hold?.type || "";
+      const opts = [["", t.holdNone], ["lights_off", t.holdLights], ["entity", t.holdEntity], ["navigate", t.holdNav]];
+      const target = type === "entity" ? `${entityField(b, "hold", b.hold.entity_id)}<span class="help">${t.holdEntityHelp}</span>`
+        : type === "navigate" ? `<select data-k="holdpath" data-id="${esc(b.id)}">${dests.some((d) => d.value === b.hold.path) ? "" : `<option value="${esc(b.hold.path)}" selected>${esc(b.hold.path)}</option>`}${groups.map((g) => `<optgroup label="${esc(g)}">${dests.filter((d) => d.group === g).map((d) => `<option value="${esc(d.value)}" ${d.value === b.hold.path ? "selected" : ""}>${esc(d.label)}</option>`).join("")}</optgroup>`).join("")}</select>` : "";
+      return `<details class="more" data-id="${esc(b.id)}" ${this._open.has(b.id) ? "open" : ""}><summary>${t.more}${b.badge || type ? " •" : ""}</summary>
+          <div class="moreg">
+            <div class="col"><label class="f">${t.badge}${entityField(b, "badge", b.badge)}</label><span class="help">${t.badgeHelp}</span></div>
+            <div class="col"><label class="f">${t.hold}<select data-k="hold" data-id="${esc(b.id)}">${opts.map(([v, l]) => `<option value="${v}" ${v === type ? "selected" : ""}>${l}</option>`).join("")}</select></label>${target}</div>
+          </div></details>`;
+    };
     const n = cfg.buttons.length;
     const rows = cfg.buttons.map((b, i) => `<div class="brow">
         <div class="ic"><ha-icon icon="${esc(b.icon || "mdi:circle-outline")}"></ha-icon></div>
@@ -788,6 +948,7 @@ class GlowNavBarPanel extends HTMLElement {
           <button class="icon" data-act="down" data-i="${i}" title="${t.down}" ${i === n - 1 ? "disabled" : ""}><ha-icon icon="mdi:arrow-down"></ha-icon></button>
           <button class="icon" data-act="del" data-i="${i}" title="${t.remove}"><ha-icon icon="mdi:close"></ha-icon></button>
         </div>
+        ${more(b)}
       </div>`).join("");
     const chips = this._dash.map((d) => {
       const on = cfg.dashboards.includes(d.url_path);
@@ -823,6 +984,7 @@ class GlowNavBarPanel extends HTMLElement {
           ${opt("labels", t.optLabels)}${opt("mobile_only", t.optMobile)}${opt("haptics", t.optHaptics)}
         </div>
       </div>
+      <datalist id="gnb-entities">${Object.values(this._hass.states || {}).map((s) => `<option value="${esc(s.entity_id)}">${esc(s.attributes?.friendly_name || "")}</option>`).join("")}</datalist>
       <div class="savebar" hidden></div>`;
     this._refreshHeader();
     this._mountPickers();
@@ -888,6 +1050,7 @@ class GlowNavBarPanel extends HTMLElement {
       labels: this._cfg.options.labels,
       haptics: false,
       dark: !!this._hass?.themes?.darkMode,
+      badges: buttons.map((b) => badgeOf(this._hass, b.badge)),
     });
   }
 
@@ -922,6 +1085,31 @@ class GlowNavBarPanel extends HTMLElement {
       if (!b) return;
       b[el.dataset.k] = el.dataset.k === "label" ? el.value : el.value.trim();
       this._softUpdate(b.id);
+    }));
+    $$("details.more").forEach((el) => el.addEventListener("toggle", () => (el.open ? this._open.add(el.dataset.id) : this._open.delete(el.dataset.id))));
+    $$("input[data-ent]").forEach((el) => el.addEventListener("input", () => {
+      const b = byId(el.dataset.id);
+      if (!b) return;
+      const v = el.value.trim();
+      if (el.dataset.ent === "hold") b.hold = { type: "entity", entity_id: v };
+      else if (v) b.badge = v;
+      else delete b.badge;
+      this._softUpdate(b.id);
+    }));
+    $$("select[data-k=hold]").forEach((el) => el.addEventListener("change", () => {
+      const b = byId(el.dataset.id);
+      if (!b) return;
+      if (!el.value) delete b.hold;
+      else if (el.value === "entity") b.hold = { type: "entity", entity_id: "" };
+      else if (el.value === "navigate") b.hold = { type: "navigate", path: this._destinations()[0]?.value || "/" };
+      else b.hold = { type: el.value };
+      this._touch();
+    }));
+    $$("select[data-k=holdpath]").forEach((el) => el.addEventListener("change", () => {
+      const b = byId(el.dataset.id);
+      if (!b) return;
+      b.hold = { type: "navigate", path: el.value };
+      this._touch();
     }));
     $$("select[data-k=dest]").forEach((el) => el.addEventListener("change", () => {
       const b = byId(el.dataset.id);
@@ -977,6 +1165,13 @@ class GlowNavBarPanel extends HTMLElement {
     const bad = this._cfg.buttons.find((b) => !(isUrl(b.path) || /^\/\S*/.test(b.path || "")) || (b.path || "") === "/");
     if (bad) {
       this._err = t.errPath.replace("{n}", bad.label || bad.icon || "?");
+      this._render();
+      return;
+    }
+    const badEnt = this._cfg.buttons.find((b) => (b.badge && !isEntity(b.badge)) || (b.hold?.type === "entity" && !isEntity(b.hold.entity_id)));
+    if (badEnt) {
+      this._err = t.errEntity.replace("{n}", badEnt.label || badEnt.icon || "?");
+      this._open.add(badEnt.id);
       this._render();
       return;
     }

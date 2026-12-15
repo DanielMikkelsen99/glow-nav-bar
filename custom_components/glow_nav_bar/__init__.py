@@ -59,12 +59,24 @@ def _js_url() -> str:
     return f"{URL_BASE}/{JS_FILE}?v={VERSION}-{_HASH}"
 
 
+ENTITY_ID = vol.All(str, vol.Length(max=255), vol.Match(r"^[a-z0-9_]+\.[a-z0-9_]+$"))
+
+# The browser does the action as the signed-in user, so Home Assistant's own
+# permissions decide what is allowed; this only checks the shape.
+HOLD_SCHEMA = vol.Any(
+    vol.Schema({vol.Required("type"): "lights_off"}),
+    vol.Schema({vol.Required("type"): "navigate", vol.Required("path"): vol.All(str, vol.Length(min=1, max=500))}),
+    vol.Schema({vol.Required("type"): "entity", vol.Required("entity_id"): ENTITY_ID}),
+)
+
 BUTTON_SCHEMA = vol.Schema(
     {
         vol.Required("id"): vol.All(str, vol.Length(min=1, max=40)),
         vol.Required("icon"): vol.All(str, vol.Length(max=80)),
         vol.Optional("label", default=""): vol.All(str, vol.Length(max=40)),
         vol.Required("path"): vol.All(str, vol.Length(min=1, max=500)),
+        vol.Optional("badge"): ENTITY_ID,
+        vol.Optional("hold"): HOLD_SCHEMA,
     }
 )
 
